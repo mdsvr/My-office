@@ -52,6 +52,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/notify/test", post(notify_test))
         .route("/api/update", get(update_check))
         .route("/api/job/pr-text", post(pr_text))
+        .route("/api/tab/heartbeat", get(tab_heartbeat).post(tab_heartbeat))
+        .route("/api/tab/leave", get(tab_leave).post(tab_leave))
         .route("/login", get(login))
         .fallback(get(static_file))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
@@ -72,7 +74,7 @@ async fn guard(State(app): S, req: Request, next: Next) -> Response {
     if !host_ok || (req.method() == Method::POST && !req.headers().contains_key("x-myoffice")) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if req.uri().path() == "/login" || logged_in(&app, req.headers()) {
+    if req.uri().path() == "/login" || req.uri().path().starts_with("/api/tab/") || logged_in(&app, req.headers()) {
         return next.run(req).await;
     }
     if req.uri().path().starts_with("/api/") || req.uri().path() == "/events" {
@@ -89,7 +91,7 @@ fn same(a: &str, b: &str) -> bool {
     !a.is_empty() && a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// The last 5 logins stay valid (PC browser, phone, ...); a 6th logs out the oldest.
+/// The last 20 logins stay valid (PC browser, phone, ...); past this, the least recently used goes.
 fn logged_in(app: &App, h: &HeaderMap) -> bool {
     h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).any(|c| c.trim().strip_prefix("myoffice=").is_some_and(|v| app.db.session_ok(v)))
 }
@@ -208,6 +210,29 @@ async fn job(State(app): S, Query(q): Query<HashMap<String, String>>) -> Json<Va
         }
         None => err("no such job"),
     }
+}
+
+#[derive(serde::Deserialize)]
+struct TabQuery {
+    tab: Option<String>,
+}
+
+async fn tab_heartbeat(State(app): S, Query(q): Query<TabQuery>) -> Json<Value> {
+    if let Some(tab_id) = q.tab {
+        if !tab_id.is_empty() {
+            app.tab_heartbeat(&tab_id);
+        }
+    }
+    ok()
+}
+
+async fn tab_leave(State(app): S, Query(q): Query<TabQuery>) -> Json<Value> {
+    if let Some(tab_id) = q.tab {
+        if !tab_id.is_empty() {
+            app.tab_leave(&tab_id);
+        }
+    }
+    ok()
 }
 
 async fn events(State(app): S) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
@@ -424,13 +449,16 @@ async fn delete_machine(State(app): S, Json(b): Json<Value>) -> Json<Value> {
     }
     app.db.delete_machine(id);
     app.remote.lock().await.remove(id);
+    app.machine_status.lock().unwrap().remove(id);
     app.changed();
     ok()
 }
 
+static RE_HOST: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"^ssh://[\w.-]+@[\w.-]+(:\d+)?$").unwrap());
+
 /// `ssh://user@host` or `ssh://user@host:port`, nothing else (it ends up in a docker command).
 fn valid_host(h: &str) -> bool {
-    Regex::new(r"^ssh://[\w.-]+@[\w.-]+(:\d+)?$").unwrap().is_match(h)
+    RE_HOST.is_match(h)
 }
 
 #[cfg(test)]
@@ -449,8 +477,7 @@ mod tests {
 
 /// Constant-time comparison with the stored API token.
 fn token_ok(app: &App, given: &str) -> bool {
-    let Some(t) = app.db.get("api_token").filter(|t| !t.is_empty()) else { return false };
-    t.len() == given.len() && t.bytes().zip(given.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+    app.db.get("api_token").is_some_and(|t| same(&t, given))
 }
 
 fn bearer(h: &HeaderMap) -> String {

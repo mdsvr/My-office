@@ -27,7 +27,7 @@ pub async fn ci_failures(app: &App, r: &Repo) -> Result<(), String> {
         let id = run["databaseId"].as_i64().unwrap_or(0);
         let workflow = run["workflowName"].as_str().unwrap_or("CI");
         let title = format!("CI failing: {workflow} on {default}");
-        if app.db.jobs(300).iter().any(|j| j.repo == r.full && j.title == title && !matches!(j.state.as_str(), "done" | "dropped" | "skipped" | "blocked")) {
+        if app.db.has_active_job(&r.full, &title) {
             continue;
         }
         let log = sh::run("gh", &["run", "view", &id.to_string(), "-R", &r.full, "--log-failed"], &app.data, 120).await;
@@ -44,7 +44,7 @@ fn latest_failures(runs: &[Value], seen: i64) -> Vec<Value> {
     let mut latest: std::collections::BTreeMap<String, &Value> = Default::default();
     for r in runs.iter().filter(|r| r["status"] == "completed") {
         let w = r["workflowName"].as_str().unwrap_or("").to_string();
-        let newer = latest.get(&w).map_or(true, |x| r["databaseId"].as_i64() > x["databaseId"].as_i64());
+        let newer = latest.get(&w).is_none_or(|x| r["databaseId"].as_i64() > x["databaseId"].as_i64());
         if newer {
             latest.insert(w, r);
         }
@@ -61,7 +61,7 @@ pub fn report(app: &App, repo: &str, kind: &str, title: &str, body: &str, url: &
     if title.is_empty() {
         return Err("a report needs a title".into());
     }
-    if app.db.jobs(300).iter().any(|j| j.repo == repo && j.title == title && !matches!(j.state.as_str(), "done" | "dropped" | "skipped" | "blocked")) {
+    if app.db.has_active_job(repo, &title) {
         return Err("the same report is already being worked on".into());
     }
     let id = app.db.add_job(repo, 0, kind, &title, url, "vet", &format!("reported via {kind}"), &json!({"body": sh::head(body, 20_000), "agents": []}));

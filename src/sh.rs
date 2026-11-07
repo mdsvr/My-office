@@ -80,18 +80,50 @@ pub fn q(s: &str) -> String {
 }
 
 pub fn head(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        s.to_string()
-    } else {
-        s.chars().take(n).collect::<String>() + "…"
+    if n == 0 {
+        return if s.is_empty() { String::new() } else { "…".to_string() };
+    }
+    match s.char_indices().nth(n) {
+        Some((idx, _)) => format!("{}…", &s[..idx]),
+        None => s.to_string(),
     }
 }
 
 pub fn tail(s: &str, n: usize) -> String {
-    let c = s.chars().count();
-    if c <= n {
-        s.to_string()
-    } else {
-        "…".to_string() + &s.chars().skip(c - n).collect::<String>()
+    if n == 0 {
+        return if s.is_empty() { String::new() } else { "…".to_string() };
+    }
+    let mut rev_iter = s.char_indices().rev();
+    let start_idx = match rev_iter.nth(n.saturating_sub(1)) {
+        Some((idx, _)) => idx,
+        None => return s.to_string(),
+    };
+    if rev_iter.next().is_none() {
+        return s.to_string();
+    }
+    format!("…{}", &s[start_idx..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_head_and_tail() {
+        assert_eq!(head("hello world", 5), "hello…");
+        assert_eq!(head("hello", 5), "hello");
+        assert_eq!(head("hi", 5), "hi");
+        assert_eq!(head("hello", 0), "…");
+        assert_eq!(head("", 5), "");
+
+        assert_eq!(tail("hello world", 5), "…world");
+        assert_eq!(tail("hello", 5), "hello");
+        assert_eq!(tail("hi", 5), "hi");
+        assert_eq!(tail("hello", 0), "…");
+        assert_eq!(tail("", 5), "");
+
+        // Multi-byte UTF-8 test
+        assert_eq!(head("こんにちは世界", 5), "こんにちは…");
+        assert_eq!(tail("こんにちは世界", 2), "…世界");
     }
 }

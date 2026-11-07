@@ -210,7 +210,32 @@ function useOffice() {
   const [online, setOnline] = useState(false);
   const [auth, setAuth] = useState(true);
   useEffect(() => {
-    let timer = null;
+    let timer: any = null;
+    const tabId = 'tab_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+    const heartbeat = () => {
+      fetch('/api/tab/heartbeat?tab=' + encodeURIComponent(tabId), {
+        headers: { 'x-myoffice': '1' },
+        cache: 'no-store',
+      }).catch(() => {});
+    };
+
+    heartbeat();
+    const hbInterval = setInterval(heartbeat, 2000);
+
+    const onLeave = () => {
+      try {
+        fetch('/api/tab/leave?tab=' + encodeURIComponent(tabId), {
+          method: 'POST',
+          headers: { 'x-myoffice': '1' },
+          keepalive: true,
+        }).catch(() => {});
+      } catch (_) {}
+    };
+
+    window.addEventListener('beforeunload', onLeave);
+    window.addEventListener('pagehide', onLeave);
+
     const load = () =>
       fetch('/api/state')
         .then((r) => {
@@ -224,7 +249,14 @@ function useOffice() {
     es.onopen = () => { setOnline(true); load(); };
     es.onerror = () => setOnline(false);
     es.onmessage = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
-    return () => { es.close(); clearTimeout(timer); };
+    return () => {
+      clearInterval(hbInterval);
+      window.removeEventListener('beforeunload', onLeave);
+      window.removeEventListener('pagehide', onLeave);
+      onLeave();
+      es.close();
+      clearTimeout(timer);
+    };
   }, []);
   return { ...s, online, auth };
 }
@@ -239,7 +271,7 @@ const STATE_BADGE = {
 // --- CUSTOM CHIBI MANGA BOT SVG COMPONENT ---
 const ChibiBotDesk = ({ 
   agent, 
-  labelOverride, 
+  labelOverride = undefined, 
   isSelected, 
   isHighlighted, 
   onClick, 

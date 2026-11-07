@@ -24,7 +24,9 @@ create table if not exists repos(
   full text primary key,
   test_cmd text not null default '',
   auto integer not null default 0,
-  enabled integer not null default 1);
+  enabled integer not null default 1,
+  hunt integer not null default 0,
+  ci integer not null default 1);
 create table if not exists jobs(
   id integer primary key,
   repo text not null,
@@ -150,6 +152,7 @@ impl Db {
         let c = self.c();
         let _ = c.execute("update jobs set state='ready', why='restarted' where state in ('repro','fix','ci','review')", []);
         let _ = c.execute("update jobs set state='approve', why='restarted while submitting, approve again' where state='submit'", []);
+        let _ = c.execute("delete from events where id not in (select id from events order by id desc limit 5000)", []);
     }
 
     fn c(&self) -> MutexGuard<'_, Connection> {
@@ -221,6 +224,30 @@ impl Db {
 
     pub fn jobs_in(&self, state: &str) -> Vec<Job> {
         self.query_jobs("where state=?1 order by id", params![state])
+    }
+
+    pub fn has_active_job(&self, repo: &str, title: &str) -> bool {
+        self.c()
+            .query_row(
+                "select count(*) from jobs where repo=?1 and title=?2 and state not in ('done','dropped','skipped','blocked')",
+                params![repo, title],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0) > 0
+    }
+
+    pub fn active_followups(&self, parent_id: i64) -> Vec<Job> {
+        let c = self.c();
+        let mut s = c.prepare(&format!(
+            "select {COLS} from jobs where state in ('vet','ready','repro','fix','ci','review','approve','approved','submit') order by id"
+        )).unwrap();
+        let v: Vec<Job> = s
+            .query_map([], job_row)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|j| j.data["parent"].as_i64() == Some(parent_id))
+            .collect();
+        v
     }
 
     /// Takes the next job for a lane in one locked step, so two lanes never get the same one.
@@ -372,6 +399,20 @@ mod tests {
         assert_eq!(db.claim("ME/2").unwrap().id, a);
         assert!(db.claim("ME/3").is_none(), "nothing left to take");
         assert_eq!(db.machines()[0].id, "me", "this PC is always there");
+
+        // Active job check
+        assert!(db.has_active_job("o/r", "a"));
+        assert!(!db.has_active_job("o/r", "nonexistent"));
+        db.set_state(a, "done", "finished");
+        assert!(!db.has_active_job("o/r", "a"));
+
+        // Followups check
+        let f1 = db.add_job("o/r", 0, "review", "review 1", "", "fix", "", &json!({"parent": b}));
+        assert_eq!(db.active_followups(b).len(), 1);
+        assert_eq!(db.active_followups(b)[0].id, f1);
+        db.set_state(f1, "done", "finished");
+        assert_eq!(db.active_followups(b).len(), 0);
+
         drop(db);
         let _ = std::fs::remove_file(&f);
     }

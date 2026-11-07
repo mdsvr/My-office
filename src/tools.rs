@@ -6,6 +6,13 @@ use crate::sandbox::{Mode, Sandbox};
 use crate::sh::{self, q};
 use regex::Regex;
 use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+static LOCAL_BLOCK_RE: OnceLock<Regex> = OnceLock::new();
+
+fn local_block_re() -> &'static Regex {
+    LOCAL_BLOCK_RE.get_or_init(|| Regex::new(LOCAL_BLOCK).unwrap())
+}
 
 pub struct Toolbox {
     pub sb: Sandbox,
@@ -73,7 +80,8 @@ impl Toolbox {
                 let p = rel(&s("path"), false)?;
                 let from = a["from"].as_u64().unwrap_or(1).max(1);
                 let n = a["n"].as_u64().unwrap_or(400).clamp(1, 2000);
-                let out = sb.ok(sp, &format!(r#"{}awk -v a={from} -v b={} 'NR>=a && NR<=b {{printf "%6d\t%s\n", NR, $0}}' "./$p""#, guard(&p), from + n - 1), 120).await?;
+                let to = from.saturating_add(n).saturating_sub(1);
+                let out = sb.ok(sp, &format!(r#"{}awk -v a={from} -v b={to} 'NR>=a && NR<=b {{printf "%6d\t%s\n", NR, $0}}' "./$p""#, guard(&p)), 120).await?;
                 Ok(if out.is_empty() { "(empty or past the end)".into() } else { out })
             }
             "write" => {
@@ -84,7 +92,8 @@ impl Toolbox {
                 let p = rel(&s("path"), true)?;
                 let r = sb.exec(sp, &format!(r#"{}cat -- "$p""#, guard(&p)), None, 120).await;
                 if r.code != 0 {
-                    return Err(sh::head(&r.err, 300));
+                    let msg = if r.err.trim().is_empty() { format!("exit code {}", r.code) } else { r.err };
+                    return Err(sh::head(&msg, 300));
                 }
                 let t = String::from_utf8(r.out).map_err(|_| "file is not UTF-8".to_string())?;
                 let (old, new) = (s("old"), s("new"));
@@ -105,6 +114,10 @@ impl Toolbox {
             "grep" => {
                 let path = rel(a["path"].as_str().unwrap_or("."), false)?;
                 let out = sb.exec(sp, &format!("git grep -n -I -E -e {} -- {} | head -300", q(&s("pattern")), q(&path)), None, 120).await;
+                if out.code != 0 && out.code != 1 {
+                    let msg = sh::tail(&format!("{}{}", String::from_utf8_lossy(&out.out), out.err), 300);
+                    return Err(format!("grep failed (exit {}): {}", out.code, msg.trim()));
+                }
                 let t = String::from_utf8_lossy(&out.out).into_owned();
                 Ok(if t.is_empty() { "(no matches)".into() } else { t })
             }
@@ -114,7 +127,7 @@ impl Toolbox {
             }
             "sh" => {
                 let cmd = s("cmd");
-                if sb.mode == Mode::Local && Regex::new(LOCAL_BLOCK).unwrap().is_match(&cmd) {
+                if sb.mode == Mode::Local && local_block_re().is_match(&cmd) {
                     return Err("not allowed in local mode: no pushing, no installs into this PC, and stay inside the repo".into());
                 }
                 let min = a["min"].as_u64().unwrap_or(20).clamp(1, 60);
@@ -128,7 +141,8 @@ impl Toolbox {
     async fn write(&self, p: &str, bytes: Vec<u8>) -> Result<(), String> {
         let r = self.sb.exec(&self.space, &format!(r#"{}mkdir -p -- "$(dirname -- "$p")" && cat > "$p""#, guard(p)), Some(bytes), 120).await;
         if r.code != 0 {
-            return Err(sh::head(&format!("write failed: {}", r.err), 300));
+            let msg = if r.err.trim().is_empty() { format!("exit code {}", r.code) } else { r.err };
+            return Err(sh::head(&format!("write failed: {msg}"), 300));
         }
         Ok(())
     }
