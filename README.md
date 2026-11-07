@@ -95,6 +95,7 @@ no installs into the system, no paths outside the repo.
 ```sh
 cd F:\MyOffice
 target\release\myoffice.exe autostart on    # "off" to undo
+target\release\myoffice.exe shortcut         # desktop shortcut (starts from this folder)
 ```
 
 ## Safety
