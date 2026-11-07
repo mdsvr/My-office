@@ -230,6 +230,14 @@ impl App {
     }
 }
 
+/// Scratch space for tests, inside the project's target folder (not the system temp folder on C:).
+#[cfg(test)]
+pub fn test_tmp() -> PathBuf {
+    let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("test-tmp");
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();

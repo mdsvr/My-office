@@ -180,7 +180,7 @@ mod tests {
     /// A symlink pointing outside the repo is refused (local mode, real bash).
     #[tokio::test]
     async fn symlink_escape_is_refused() {
-        let data = std::env::temp_dir().join(format!("myoffice-tools-{}", std::process::id()));
+        let data = crate::test_tmp().join(format!("myoffice-tools-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let t = Toolbox { sb: Sandbox::local(&data), space: "work__t".into(), readonly: false };
         t.sb.ok("work__t", "mkdir -p ../outside && echo secret > ../outside/s.txt && MSYS=winsymlinks:nativestrict ln -s ../outside link 2>/dev/null; true", 60).await.unwrap();

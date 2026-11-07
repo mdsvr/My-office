@@ -388,7 +388,7 @@ mod tests {
     /// Lanes claim jobs one at a time: approved first, never the same job twice.
     #[test]
     fn claim_is_exclusive() {
-        let f = std::env::temp_dir().join(format!("myoffice-db-{}.db", std::process::id()));
+        let f = crate::test_tmp().join(format!("myoffice-db-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&f);
         let db = Db::open(&f).unwrap();
         let a = db.add_job("o/r", 1, "issue", "a", "", "ready", "", &json!({}));
@@ -426,7 +426,7 @@ mod recover_tests {
     /// touch jobs that are being worked on; only the office's own start resets them.
     #[test]
     fn open_does_not_reset_running_jobs() {
-        let f = std::env::temp_dir().join(format!("myoffice-recover-{}.db", std::process::id()));
+        let f = crate::test_tmp().join(format!("myoffice-recover-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&f);
         let db = Db::open(&f).unwrap();
         let id = db.add_job("o/r", 1, "issue", "a", "", "fix", "", &json!({}));
@@ -447,7 +447,7 @@ mod session_tests {
     /// A browser in use stays logged in however many new logins come after it.
     #[test]
     fn used_browser_is_never_pushed_out() {
-        let f = std::env::temp_dir().join(format!("myoffice-sess-{}.db", std::process::id()));
+        let f = crate::test_tmp().join(format!("myoffice-sess-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&f);
         let db = Db::open(&f).unwrap();
         db.add_session("mine");

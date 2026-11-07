@@ -324,7 +324,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn app(name: &str) -> (Arc<App>, std::path::PathBuf) {
-        let data = std::env::temp_dir().join(format!("myoffice-llm-{name}-{}", std::process::id()));
+        let data = crate::test_tmp().join(format!("myoffice-llm-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(&data).unwrap();
         (Arc::new(App::new(data.clone(), 0).unwrap()), data)
