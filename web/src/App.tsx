@@ -1229,6 +1229,13 @@ export default function App() {
   const [customBugTitle, setCustomBugTitle] = useState('');
   const [newBugRepo, setNewBugRepo] = useState('');
   const [repoForm, setRepoForm] = useState({ full: '', test_cmd: '', auto: false, hunt: false, ci: true });
+  // Your GitHub repos for the Add picker; null = not loaded yet, string = error.
+  const [ghRepos, setGhRepos] = useState<string[] | string | null>(null);
+  const loadGhRepos = () => {
+    if (ghRepos !== null && typeof ghRepos !== 'string') return;
+    setGhRepos([]);
+    fetch('/api/github/repos').then((r) => r.json()).then((j) => setGhRepos(j.repos || j.error || 'no answer')).catch(() => setGhRepos('office not reachable'));
+  };
 
   useEffect(() => {
     const tick = () => setClockStr(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -2418,9 +2425,16 @@ export default function App() {
                   <input
                     value={repoForm.full}
                     onChange={(e) => setRepoForm({ ...repoForm, full: e.target.value })}
-                    placeholder="owner/repo"
+                    onFocus={loadGhRepos}
+                    list="gh-repos"
+                    placeholder="pick from your GitHub repos, or type owner/repo"
                     className="w-full px-3 py-1.5 rounded-lg border-2 border-[#1a1a1a] bg-white font-mono text-xs focus:outline-none focus:ring-2 focus:ring-pink-400"
                   />
+                  <datalist id="gh-repos">
+                    {Array.isArray(ghRepos) && ghRepos.filter((f) => !office.repos.some((r) => r.full === f)).map((f) => <option key={f} value={f} />)}
+                  </datalist>
+                  {typeof ghRepos === 'string' && <p className="text-[11px] font-bold text-rose-600">{ghRepos}</p>}
+                  {Array.isArray(ghRepos) && ghRepos.length > 0 && <p className="text-[10px] opacity-60">{ghRepos.length} repos from your GitHub account</p>}
                   <input
                     value={repoForm.test_cmd}
                     onChange={(e) => setRepoForm({ ...repoForm, test_cmd: e.target.value })}

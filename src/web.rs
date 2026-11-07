@@ -35,6 +35,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/ask/decline", post(ask_decline))
         .route("/api/repo", post(save_repo))
         .route("/api/repo/delete", post(delete_repo))
+        .route("/api/github/repos", get(github_repos))
         .route("/api/job/action", post(job_action))
         .route("/api/pr/merge", post(merge))
         .route("/api/agent/model", post(set_model))
@@ -255,6 +256,15 @@ async fn save_repo(State(app): S, Json(b): Json<Value>) -> Json<Value> {
     app.log("scout", None, &format!("added {full}"));
     app.scan.notify_one();
     ok()
+}
+
+/// Your GitHub repositories (own, collaborator and organization), most recently pushed first,
+/// for the Add repository picker. Uses the `gh` login the office already works with.
+async fn github_repos(State(app): S) -> Json<Value> {
+    match crate::sh::ok("gh", &["api", "user/repos?per_page=100&sort=pushed", "--paginate", "-q", ".[].full_name"], &app.data, 60).await {
+        Ok(out) => Json(json!({"ok": true, "repos": out.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>()})),
+        Err(e) => err(format!("couldn't list your GitHub repos (is `gh auth login` done?): {}", crate::sh::head(&e, 200))),
+    }
 }
 
 async fn delete_repo(State(app): S, Json(b): Json<Value>) -> Json<Value> {
