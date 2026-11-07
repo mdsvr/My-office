@@ -123,6 +123,8 @@ pub fn example() -> Value {
         "do": ["concrete things to do"],
         "dont": ["things to avoid, and why"],
         "plan": ["ordered steps"],
+        "pros": ["what the owner gains"],
+        "cons": ["what it costs or makes worse"],
         "effort": "small | medium | large",
         "risks": ["what could go wrong"],
         "evidence": ["src/file.py:42 what it shows"],

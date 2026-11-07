@@ -1058,7 +1058,8 @@ const AskModal = ({ repos, onClose, onSent }) => {
         </div>
         <p className="text-xs opacity-80 mb-3">
           Ask anything about a repository, or a general question. HUNTER investigates (reads the code, may run tests, changes nothing), REVIEWER double-checks, and you get an
-          answer: <b>is it possible</b>, what to <b>do</b> and <b>not do</b>, a plan, the risks and the evidence.
+          answer: <b>is it possible</b>, what to <b>do</b> and <b>not do</b>, the <b>pros and cons</b>, a plan, the risks and the evidence.
+          For a new feature, describe it here; after the answer, <b>Proceed</b> builds it.
         </p>
         <select value={repo} onChange={(e) => setRepo(e.target.value)} className="w-full px-3 py-2 rounded-lg border-2 border-[#1a1a1a] bg-white font-mono text-xs mb-2 focus:outline-none">
           {repos.map((r) => (
@@ -1153,6 +1154,7 @@ const ReportView = ({ report, job = null, onChanged = (_id?) => {} }) => {
   const text = [
     `Verdict: ${r.verdict}`, r.summary, '', r.answer, '',
     ...(r.do || []).map((x) => `DO: ${x}`), ...(r.dont || []).map((x) => `DON'T: ${x}`),
+    ...(r.pros || []).map((x) => `PRO: ${x}`), ...(r.cons || []).map((x) => `CON: ${x}`),
     ...(r.plan || []).map((x, i) => `${i + 1}. ${x}`), ...(r.risks || []).map((x) => `RISK: ${x}`),
     r.review?.notes ? `Second opinion: ${r.review.notes}` : ''
   ].filter((x) => x !== undefined).join('\n');
@@ -1174,6 +1176,8 @@ const ReportView = ({ report, job = null, onChanged = (_id?) => {} }) => {
       <div className="grid sm:grid-cols-2 gap-2">
         {list('✅ DO', r.do, '•', 'bg-emerald-50')}
         {list('⛔ DON\'T', r.dont, '•', 'bg-rose-50')}
+        {list('👍 PROS', r.pros, '+', 'bg-lime-50')}
+        {list('👎 CONS', r.cons, '−', 'bg-orange-50')}
       </div>
       {list('PLAN', (r.plan || []).map((x, i) => `${i + 1}. ${x}`), '', 'bg-sky-50')}
       {list('RISKS', r.risks, '⚠', 'bg-amber-50')}

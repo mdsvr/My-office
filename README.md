@@ -39,7 +39,7 @@ good for Scout/Guard/Vet, try bigger ones for Repro/Fixer.
 **❓ Ask** in the header: type a request (about a repo, or a general question). HUNTER investigates in the sandbox
 (reads the code, may run tests, changes nothing), REVIEWER checks the answer against the code, and you get a report:
 **verdict** (possible / possible with caveats / not possible / need more information), the answer, **do** and
-**don't** lists, a plan, effort, risks, evidence (file:line) and open questions. Nothing is changed or pushed.
+**don't** lists, **pros and cons**, a plan, effort, risks, evidence (file:line) and open questions. Nothing is changed or pushed.
 
 At the end of the answer, **NEXT STEP**: add your own points to the plan (optional), then **Proceed** or **Not now**.
 Proceed starts a build: FIXER implements the request + plan + your additions with tests, the full test suite and
