@@ -332,6 +332,19 @@ impl Db {
         v
     }
 
+    /// One job's log, oldest first (the last 500 lines): what each agent read, ran and said.
+    pub fn job_events(&self, job: i64) -> Vec<Value> {
+        let c = self.c();
+        let mut s = c.prepare("select t, agent, msg from events where job=?1 order by id desc limit 500").unwrap();
+        let mut v: Vec<Value> = s
+            .query_map(params![job], |r| Ok(json!({"t": r.get::<_, i64>(0)?, "agent": r.get::<_, String>(1)?, "msg": r.get::<_, String>(2)?})))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        v.reverse();
+        v
+    }
+
     pub fn add_tokens(&self, agent: &str, tok: i64, usd: f64) {
         self.c()
             .execute(

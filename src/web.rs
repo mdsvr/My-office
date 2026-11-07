@@ -33,6 +33,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/ask", post(ask_office))
         .route("/api/ask/proceed", post(ask_proceed))
         .route("/api/ask/decline", post(ask_decline))
+        .route("/api/ask/redo", post(ask_redo))
         .route("/api/repo", post(save_repo))
         .route("/api/repo/delete", post(delete_repo))
         .route("/api/github/repos", get(github_repos))
@@ -205,6 +206,9 @@ async fn job(State(app): S, Query(q): Query<HashMap<String, String>>) -> Json<Va
         Some(j) => {
             let mut v = summary(&j);
             v["data"] = j.data;
+            if j.kind == "ask" {
+                v["trail"] = json!(app.db.job_events(id));
+            }
             Json(v)
         }
         None => err("no such job"),
@@ -633,6 +637,14 @@ async fn ask_proceed(State(app): S, Json(b): Json<Value>) -> Json<Value> {
 
 async fn ask_decline(State(app): S, Json(b): Json<Value>) -> Json<Value> {
     match crate::ask::decline(&app, b["id"].as_i64().unwrap_or(0)) {
+        Ok(()) => ok(),
+        Err(e) => err(e),
+    }
+}
+
+/// "Redo": investigate again with your feedback; `who` = "all" (Hunter + Reviewer) or "reviewer".
+async fn ask_redo(State(app): S, Json(b): Json<Value>) -> Json<Value> {
+    match crate::ask::redo(&app, b["id"].as_i64().unwrap_or(0), b["feedback"].as_str().unwrap_or(""), b["who"].as_str().unwrap_or("all")) {
         Ok(()) => ok(),
         Err(e) => err(e),
     }

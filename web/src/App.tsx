@@ -3,7 +3,7 @@ import {
   Sparkles, Play, Pause, Coffee, Terminal, GitPullRequest, 
   CheckCircle2, Clock, Cpu, Radio, Zap, 
   Shield, Search, Wrench, Send, Server,
-  Plus, X, FolderGit2, GitMerge, Eye, Sliders, FileCode2
+  Plus, X, FolderGit2, GitMerge, Eye, Sliders, FileCode2, RefreshCw
 } from 'lucide-react';
 
 // --- INITIAL DATA BASED ON SCREENSHOT ---
@@ -1138,15 +1138,105 @@ const NextStep = ({ job, verdict, onChanged }) => {
   );
 };
 
-const ReportView = ({ report, job = null, onChanged = (_id?) => {} }) => {
+// "path/file.py:42 - what it shows" → a link to that line at the commit the agents read.
+const EvidenceLine = ({ text, repo, commit }) => {
+  const m = String(text).match(/^`?([\w./@+-]+\.[\w]+|[\w./@+-]+\/[\w.@+-]+):(\d+)/);
+  if (!m || !repo) return <>{String(text)}</>;
+  const href = `https://github.com/${repo}/blob/${commit || 'HEAD'}/${m[1]}#L${m[2]}`;
+  return <a href={href} target="_blank" rel="noopener noreferrer" className="underline text-indigo-700 hover:text-pink-600">{String(text)}</a>;
+};
+
+// One agent's opinion, with what it actually did (files read, commands run) underneath.
+const OpinionCard = ({ name, color, verdict, badge, model, text, trail }) => (
+  <div className={`p-2.5 rounded-lg border-2 border-[#1a1a1a] ${color} space-y-1.5`}>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="font-black text-[11px]">{name}</span>
+      {verdict && <span className={`px-1.5 py-0.5 rounded border border-[#1a1a1a] font-black text-[10px] uppercase ${VERDICT[verdict] || 'bg-zinc-200'}`}>{verdict}</span>}
+      {badge}
+      {model && <span className="ml-auto font-mono text-[9px] opacity-60">{model}</span>}
+    </div>
+    {text ? <div className="whitespace-pre-wrap">{text}</div> : <div className="opacity-60">no opinion recorded</div>}
+    {trail.length > 0 && (
+      <details>
+        <summary className="cursor-pointer text-[10px] font-bold opacity-70">what {name} did ({trail.length} steps)</summary>
+        <ul className="mt-1 max-h-48 overflow-auto font-mono text-[10px] space-y-0.5 opacity-80">
+          {trail.map((e, i) => <li key={i}>{new Date(e.t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {e.msg}</li>)}
+        </ul>
+      </details>
+    )}
+  </div>
+);
+
+// Not happy with the answer? Investigate again with your feedback, or only ask Reviewer again.
+const RedoBox = ({ job, hasReport, onChanged }) => {
+  const [feedback, setFeedback] = useState('');
+  const redo = async (who) => (await api('/api/ask/redo', { id: job.id, feedback, who })).ok && onChanged();
+  return (
+    <div className="p-3 rounded-xl border-2 border-dashed border-[#1a1a1a] bg-white space-y-2">
+      <div className="font-black text-[11px]">REDO · やり直し</div>
+      <textarea
+        value={feedback}
+        onChange={(e) => setFeedback(e.target.value)}
+        rows={2}
+        placeholder="What should they look at again? e.g. you missed the mobile app; check src/auth too; the effort looks too low"
+        className="w-full px-2 py-1.5 rounded-lg border-2 border-[#1a1a1a] bg-white font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-pink-400"
+      />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <span className="text-[10px] opacity-60 mr-auto">This answer stays below as an earlier round.</span>
+        {hasReport && (
+          <button onClick={() => redo('reviewer')} className="manga-btn px-3 py-1.5 rounded-lg bg-pink-100 text-xs font-black">Ask Reviewer again</button>
+        )}
+        <button onClick={() => redo('all')} className="manga-btn px-3 py-1.5 rounded-lg bg-amber-200 text-xs font-black flex items-center gap-1">
+          <RefreshCw className="w-3.5 h-3.5" /> {feedback.trim() ? 'Redo with my feedback' : 'Redo the investigation'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// Everything about an Ask: earlier rounds, the current answer, redo and next step.
+const AskView = ({ job, onChanged }) => {
+  const d = job.data || {};
+  const history = d.history || [];
+  const done = job.state === 'answered' || job.state === 'dropped';
+  return (
+    <>
+      {d.report ? (
+        <ReportView report={d.report} job={job} onChanged={onChanged} />
+      ) : job.state === 'dropped' ? (
+        <p className="text-xs font-bold text-rose-600 mb-3">It stopped: {job.why}</p>
+      ) : (
+        <p className="text-xs opacity-60 mb-3">The agents are working on it{history.length ? ` (round ${history.length + 1}${d.redo === 'reviewer' ? ', Reviewer only' : ''})` : ''}… this updates by itself.</p>
+      )}
+      {done && !d.build && <div className="mb-3"><RedoBox job={job} hasReport={!!d.report} onChanged={onChanged} /></div>}
+      {history.length > 0 && (
+        <div className="space-y-2 mb-3">
+          {[...history].reverse().map((h, i) => (
+            <details key={i} className="p-2.5 rounded-lg border-2 border-[#1a1a1a] bg-zinc-50 text-xs">
+              <summary className="cursor-pointer font-black text-[11px]">
+                ROUND {history.length - i} · {h.report?.verdict || '?'}{h.feedback ? ` · your feedback: “${h.feedback}”` : ''}{h.who === 'reviewer' ? ' · then asked Reviewer again' : ''}
+              </summary>
+              <div className="mt-2"><ReportView report={h.report} job={{ ...job, trail: [] }} readOnly /></div>
+            </details>
+          ))}
+        </div>
+      )}
+    </>
+  );
+};
+
+const ReportView = ({ report, job = null, onChanged = (_id?) => {}, readOnly = false }) => {
   const r = report || {};
+  const review = r.review || null;
+  const trail = job?.trail || [];
+  const hunterSaid = r.hunter_verdict || (review?.agree === false ? '' : r.verdict);
   const list = (title, items, mark, cls) =>
     Array.isArray(items) && items.length > 0 && (
       <div className={`p-2.5 rounded-lg border-2 border-[#1a1a1a] ${cls}`}>
         <div className="font-black text-[10px] mb-1">{title}</div>
         <ul className="space-y-0.5">
           {items.map((x, i) => (
-            <li key={i}>{mark} {String(x)}</li>
+            <li key={i}>{mark} {React.isValidElement(x) ? x : String(x)}</li>
           ))}
         </ul>
       </div>
@@ -1163,15 +1253,35 @@ const ReportView = ({ report, job = null, onChanged = (_id?) => {} }) => {
       <div className="flex flex-wrap items-center gap-2">
         <span className={`px-2 py-1 rounded-lg border-2 border-[#1a1a1a] font-black text-sm uppercase ${VERDICT[r.verdict] || 'bg-zinc-200'}`}>{r.verdict || '?'}</span>
         {r.effort && <span className="px-2 py-0.5 rounded border border-[#1a1a1a] bg-white font-bold text-[10px]">effort: {r.effort}</span>}
-        {r.review && (
-          <span className={`px-2 py-0.5 rounded border border-[#1a1a1a] font-bold text-[10px] ${r.review.agree === true ? 'bg-emerald-100' : r.review.agree === false ? 'bg-amber-100' : 'bg-zinc-100'}`}>
-            {r.review.agree === true ? '✓ Reviewer agrees' : r.review.agree === false ? `Reviewer corrected it (Hunter said: ${r.hunter_verdict || '?'})` : 'no second opinion'}
+        {review && (
+          <span className={`px-2 py-0.5 rounded border border-[#1a1a1a] font-bold text-[10px] ${review.agree === true ? 'bg-emerald-100' : review.agree === false ? 'bg-amber-100' : 'bg-zinc-100'}`}>
+            {review.agree === true ? '✓ Reviewer agrees' : review.agree === false ? 'Reviewer disagrees: its verdict is shown' : 'no second opinion'}
           </span>
         )}
         <span className="flex-1" />
         <button onClick={() => navigator.clipboard?.writeText(text)} className="px-2 py-0.5 rounded border border-[#1a1a1a] bg-white font-bold text-[10px] hover:bg-amber-100">Copy answer</button>
       </div>
-      {r.summary && <p className="font-bold">{r.summary}</p>}
+      <div className="grid sm:grid-cols-2 gap-2">
+        <OpinionCard
+          name="HUNTER"
+          color="bg-amber-50"
+          verdict={hunterSaid}
+          badge={null}
+          model={r.models?.hunter}
+          text={r.summary}
+          trail={trail.filter((e) => e.agent === 'hunter')}
+        />
+        <OpinionCard
+          name="REVIEWER"
+          color="bg-pink-50"
+          verdict={review?.verdict}
+          badge={review && <span className="px-1.5 py-0.5 rounded border border-[#1a1a1a] bg-white font-bold text-[10px]">{review.agree === true ? 'agrees' : review.agree === false ? 'disagrees' : 'no second opinion'}</span>}
+          model={r.models?.reviewer}
+          text={review?.notes}
+          trail={trail.filter((e) => e.agent === 'reviewer')}
+        />
+      </div>
+      {review?.agree === false && <div className="text-[11px] font-bold text-amber-700">The answer, plan, pros and cons below are HUNTER's. Read REVIEWER's corrections above before you proceed: they go to FIXER with the plan.</div>}
       {r.answer && <div className="p-2.5 rounded-lg border-2 border-[#1a1a1a] bg-white whitespace-pre-wrap">{r.answer}</div>}
       <div className="grid sm:grid-cols-2 gap-2">
         {list('✅ DO', r.do, '•', 'bg-emerald-50')}
@@ -1182,14 +1292,8 @@ const ReportView = ({ report, job = null, onChanged = (_id?) => {} }) => {
       {list('PLAN', (r.plan || []).map((x, i) => `${i + 1}. ${x}`), '', 'bg-sky-50')}
       {list('RISKS', r.risks, '⚠', 'bg-amber-50')}
       {list('OPEN QUESTIONS', r.questions, '?', 'bg-purple-50')}
-      {r.review?.notes && (
-        <div className="p-2.5 rounded-lg border-2 border-[#1a1a1a] bg-pink-50">
-          <div className="font-black text-[10px] mb-1">REVIEWER · SECOND OPINION</div>
-          <div className="whitespace-pre-wrap">{r.review.notes}</div>
-        </div>
-      )}
-      {list('EVIDENCE', r.evidence, '·', 'bg-zinc-50 font-mono text-[10px]')}
-      {job && job.state === 'answered' && <NextStep job={job} verdict={r.verdict} onChanged={onChanged} />}
+      {list('EVIDENCE · click to open the line on GitHub', (r.evidence || []).map((x, i) => <EvidenceLine key={i} text={x} repo={job?.repo} commit={r.commit} />), '·', 'bg-zinc-50 font-mono text-[10px]')}
+      {!readOnly && job && job.state === 'answered' && <NextStep job={job} verdict={r.verdict} onChanged={onChanged} />}
     </div>
   );
 };
@@ -1339,6 +1443,11 @@ export default function App() {
   };
 
   const openJob = async (id) => setInspectedPr(await (await fetch(`/api/job?id=${id}`)).json());
+  // An open Ask follows the agents live: reload it on every new log line.
+  const lastEvent = office.events[office.events.length - 1];
+  useEffect(() => {
+    if (inspectedPr?.kind === 'ask') openJob(inspectedPr.id);
+  }, [lastEvent?.t, lastEvent?.msg]);
 
   const jobAction = async (id, action) => {
     const r = await api('/api/job/action', { id, action });
@@ -2295,7 +2404,7 @@ export default function App() {
                     <div className="font-black text-[10px] mb-1">YOUR REQUEST</div>
                     {inspectedPr.data?.body}
                   </div>
-                  {inspectedPr.data?.report ? <ReportView report={inspectedPr.data.report} job={inspectedPr} onChanged={(nid) => openJob(inspectedPr.id)} /> : <p className="text-xs opacity-60 mb-3">The agents are still working on it…</p>}
+                  <AskView job={inspectedPr} onChanged={() => openJob(inspectedPr.id)} />
                 </>
               )}
 
