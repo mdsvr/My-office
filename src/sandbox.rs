@@ -216,7 +216,7 @@ mod tests {
     /// Mirror → space → commit → back to the mirror, in local mode.
     #[tokio::test]
     async fn bundle_round_trip() {
-        let root = std::env::temp_dir().join(format!("myoffice-rt-{}", std::process::id()));
+        let root = crate::test_tmp().join(format!("myoffice-rt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (src, mirror) = (root.join("src"), root.join("mirror.git"));
         std::fs::create_dir_all(&src).unwrap();

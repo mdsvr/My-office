@@ -22,7 +22,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const MAINTAINER: &[&str] = &["OWNER", "MEMBER", "COLLABORATOR"];
-const ACTIVE: &[&str] = &["vet", "ready", "repro", "fix", "ci", "review", "approve", "approved", "submit"];
 
 pub async fn watch_loop(app: Arc<App>) {
     loop {
@@ -44,7 +43,7 @@ fn counts(who: &str, association: &str, text: &str, me: &str) -> bool {
 }
 
 fn followups(app: &App, parent: i64) -> Vec<Job> {
-    app.db.jobs(500).into_iter().filter(|f| f.data["parent"].as_i64() == Some(parent) && ACTIVE.contains(&f.state.as_str())).collect()
+    app.db.active_followups(parent)
 }
 
 async fn watch(app: &App, j: &Job) -> Result<(), String> {
@@ -64,7 +63,7 @@ async fn watch(app: &App, j: &Job) -> Result<(), String> {
     }
 
     // Everything said on the PR: conversation comments, reviews, and comments on code lines.
-    let num = j.pr_url.rsplit('/').next().unwrap_or("");
+    let num = j.pr_url.trim_end_matches('/').rsplit('/').next().unwrap_or("");
     let inline: Value = sh::ok("gh", &["api", &format!("repos/{}/pulls/{num}/comments", j.repo), "--paginate"], &app.data, 60).await.ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!([]));
     let mut items: Vec<(String, String, String, String)> = vec![]; // (id, who, association, text)
     for c in v["comments"].as_array().into_iter().flatten() {

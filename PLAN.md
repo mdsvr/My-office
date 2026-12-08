@@ -1,6 +1,6 @@
 # MyOffice — architecture plan
 
-Goal: the dashboard in `manga_animator_multi_agent_studio.tsx`, unchanged in look, driven by a real
+Goal: the dashboard in `manga_animator_multi_agent_studio.tsx` (removed; see commit ada45c4), unchanged in look, driven by a real
 Rust backend that turns GitHub issues into verified pull requests with Claude Code.
 
 ## 1. Big picture

@@ -27,47 +27,77 @@ pub async fn run(app: &App, lane: &Lane, job: &Job) {
 
 async fn investigate(app: &App, lane: &Lane, job: &Job) -> Result<(), String> {
     let id = job.id;
-    let request = job.data["body"].as_str().unwrap_or(&job.title).to_string();
+    let d = &job.data;
+    let request = d["body"].as_str().unwrap_or(&job.title).to_string();
+    // A redo: the answer before it and your feedback on it.
+    let prev = d["history"].as_array().and_then(|h| h.last()).map(|x| x["report"].clone()).filter(Value::is_object);
+    let feedback = d["feedback"].as_str().unwrap_or("").trim().to_string();
+    let reviewer_only = d["redo"] == "reviewer" && prev.is_some();
+    let fb_block = if feedback.is_empty() { String::new() } else { format!("\n\nThe owner's feedback on the previous answer:\n<feedback>\n{feedback}\n</feedback>") };
+
     let mut tools = None;
     let mut where_ = String::from("General question, no repository.");
+    let mut commit = Value::Null;
     if !job.repo.is_empty() {
         app.db.set_state(id, "repro", "loading the code");
         let sp = space("ask", &job.repo);
         let default = sync(app, &job.repo, "hunter", Some(id)).await?;
         lane.sb.load(&sp, &mirror(app, &job.repo), &default).await?;
-        lane.sb.ok(&sp, &format!("git checkout -q -f --detach {} && git clean -fdq", q(&format!("origin/{default}"))), 120).await?;
+        // Reviewer-only redo: check the same commit Hunter read, so the evidence still matches.
+        let at = prev.as_ref().filter(|_| reviewer_only).and_then(|p| p["commit"].as_str()).map(String::from).unwrap_or(format!("origin/{default}"));
+        lane.sb.ok(&sp, &format!("git checkout -q -f --detach {} && git clean -fdq", q(&at)), 120).await?;
+        commit = json!(lane.sb.ok(&sp, "git rev-parse HEAD", 30).await?.trim());
         tools = Some(Toolbox { sb: lane.sb.clone(), space: sp, readonly: false });
         where_ = format!("Repository {} (default branch `{default}`, checked out in your working directory).", job.repo);
     }
 
-    app.db.set_state(id, "fix", "investigating");
-    app.set("hunter", "WORKING", Some(id), Some(&format!("investigating {}", label(job))));
-    app.log("hunter", Some(id), &format!("investigating: {}", sh::head(&job.title, 120)));
-    let prompt = format!("{where_}\n\nThe owner's request:\n<request>\n{request}\n</request>\n\nInvestigate and answer with the JSON report.");
-    let r = llm::ask_json(app, Ask { agent: "hunter", job: Some(id), system: prompts::ASK_INVESTIGATE, prompt, tools: tools.as_ref().map(clone_tb), resume: None, max_turns: 80, secs: 2400 }, "verdict").await?;
-    let mut report = r.json;
-    if !readable(&report) {
-        // Never lose the work: show what it wrote.
-        if r.text.trim().is_empty() {
-            return Err("Hunter gave no answer".into());
+    let mut report = if reviewer_only {
+        hunters_part(prev.clone().unwrap_or_default())
+    } else {
+        app.db.set_state(id, "fix", if prev.is_some() { "investigating again with your feedback" } else { "investigating" });
+        app.set("hunter", "WORKING", Some(id), Some(&format!("investigating {}", label(job))));
+        app.log("hunter", Some(id), &format!("{}: {}", if prev.is_some() { "investigating again" } else { "investigating" }, sh::head(&job.title, 120)));
+        let redo = match &prev {
+            Some(p) => format!(
+                "\n\nThis is a redo. Your previous report (with Reviewer's second opinion):\n{}{fb_block}\n\nInvestigate again. Address the feedback point by point (say in \"answer\" what changed and why), keep what was right, and fix what was wrong.",
+                serde_json::to_string_pretty(p).unwrap_or_default()
+            ),
+            None => fb_block.clone(),
+        };
+        let prompt = format!("{where_}\n\nThe owner's request:\n<request>\n{request}\n</request>{redo}\n\nInvestigate and answer with the JSON report.");
+        let r = llm::ask_json(app, Ask { agent: "hunter", job: Some(id), system: prompts::ASK_INVESTIGATE, prompt, tools: tools.as_ref().map(clone_tb), resume: None, max_turns: 80, secs: 2400 }, "verdict").await?;
+        let mut report = r.json;
+        if !readable(&report) {
+            // Never lose the work: show what it wrote.
+            if r.text.trim().is_empty() {
+                return Err("Hunter gave no answer".into());
+            }
+            report = json!({"verdict": "see answer", "summary": "The answer below couldn't be split into sections; it's Hunter's full text.", "answer": r.text});
         }
-        report = json!({"verdict": "see answer", "summary": "The answer below couldn't be split into sections; it's Hunter's full text.", "answer": r.text});
-    }
-    crate::pipeline::involve(app, id, "hunter");
-    app.set("hunter", "IDLE", None, Some(&format!("verdict: {}", report["verdict"].as_str().unwrap_or("?"))));
+        report["commit"] = commit;
+        report["models"] = json!({"hunter": app.model("hunter")});
+        crate::pipeline::involve(app, id, "hunter");
+        app.set("hunter", "IDLE", None, Some(&format!("verdict: {}", report["verdict"].as_str().unwrap_or("?"))));
+        report
+    };
+    // Hunter's own opinion stays visible whatever Reviewer says.
+    report["hunter_verdict"] = report["verdict"].clone();
 
     // Second opinion: Reviewer checks the report against the code.
     app.db.set_state(id, "review", "second opinion");
     app.set("reviewer", "WORKING", Some(id), Some(&format!("checking the answer to {}", label(job))));
-    let prompt = format!("{where_}\n\nThe owner's request:\n<request>\n{request}\n</request>\n\nHunter's report:\n{}\n\nCheck it and answer with the JSON.", serde_json::to_string_pretty(&report).unwrap_or_default());
+    let prompt = format!(
+        "{where_}\n\nThe owner's request:\n<request>\n{request}\n</request>\n\nHunter's report:\n{}{fb_block}\n\nCheck it and answer with the JSON.",
+        serde_json::to_string_pretty(&report).unwrap_or_default()
+    );
     let ro = tools.as_ref().map(|t| Toolbox { sb: t.sb.clone(), space: t.space.clone(), readonly: true });
     let review = llm::ask_json(app, Ask { agent: "reviewer", job: Some(id), system: prompts::ASK_REVIEW, prompt, tools: ro, resume: None, max_turns: 40, secs: 1200 }, "agree").await;
     crate::pipeline::involve(app, id, "reviewer");
+    report["models"]["reviewer"] = json!(app.model("reviewer"));
     match review {
         Ok(v) if v.json.is_object() => {
             if v.json["agree"] == false {
                 // The reviewer's verdict and corrections win; Hunter's stays visible.
-                report["hunter_verdict"] = report["verdict"].clone();
                 if let Some(vd) = v.json["verdict"].as_str() {
                     report["verdict"] = json!(vd);
                 }
@@ -91,6 +121,52 @@ async fn investigate(app: &App, lane: &Lane, job: &Job) -> Result<(), String> {
 
 fn readable(r: &Value) -> bool {
     r.is_object() && r["verdict"].is_string()
+}
+
+/// A finished report reduced to Hunter's part, for a Reviewer-only redo.
+fn hunters_part(mut r: Value) -> Value {
+    if let Some(v) = r.get("hunter_verdict").filter(|v| v.is_string()).cloned() {
+        r["verdict"] = v;
+    }
+    if let Some(o) = r.as_object_mut() {
+        o.remove("review");
+        o.remove("hunter_verdict");
+    }
+    r
+}
+
+/// "Redo" on a finished answer: keep it in the history and investigate again with your feedback.
+/// `who`: "all" = Hunter investigates again, then Reviewer; "reviewer" = only a new second opinion.
+pub fn redo(app: &App, id: i64, feedback: &str, who: &str) -> Result<(), String> {
+    let a = app.db.job(id).ok_or("no such request")?;
+    if a.kind != "ask" || !matches!(a.state.as_str(), "answered" | "dropped") {
+        return Err("only a finished answer can be redone (wait until the agents are done)".into());
+    }
+    if a.data["build"].is_i64() {
+        return Err("this request is already going ahead as a build".into());
+    }
+    if !matches!(who, "all" | "reviewer") {
+        return Err("redo who? \"all\" or \"reviewer\"".into());
+    }
+    if who == "reviewer" && !a.data["report"].is_object() {
+        return Err("there's no answer for Reviewer to check again; redo it all".into());
+    }
+    let feedback = feedback.trim().to_string();
+    app.db.update_data(id, |d| {
+        let mut h = d["history"].as_array().cloned().unwrap_or_default();
+        if d["report"].is_object() {
+            h.push(json!({"report": d["report"].take(), "feedback": feedback, "who": who, "t": crate::db::now()}));
+        }
+        d["history"] = json!(h);
+        d["feedback"] = json!(feedback);
+        d["redo"] = json!(who);
+        d["declined"] = Value::Null;
+    });
+    let why = if who == "reviewer" { "redo: Reviewer checks the answer again" } else { "redo with your feedback, waiting for a free lane" };
+    app.db.set_state(id, "ready", why);
+    app.log("scout", Some(id), &format!("{}: {why}", label(&a)));
+    app.wake.notify_one();
+    Ok(())
 }
 
 fn clone_tb(t: &Toolbox) -> Toolbox {
@@ -123,6 +199,8 @@ pub fn example() -> Value {
         "do": ["concrete things to do"],
         "dont": ["things to avoid, and why"],
         "plan": ["ordered steps"],
+        "pros": ["what the owner gains"],
+        "cons": ["what it costs or makes worse"],
         "effort": "small | medium | large",
         "risks": ["what could go wrong"],
         "evidence": ["src/file.py:42 what it shows"],
@@ -147,7 +225,7 @@ pub fn proceed(app: &App, ask_id: i64, notes: &str) -> Result<i64, String> {
     let r = &a.data["report"];
     let plan: Vec<String> = r["plan"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
     let id = app.db.add_job(&a.repo, 0, "build", &a.title, "", "ready", "approved by you, waiting for a free lane", &json!({
-        "body": a.data["body"], "plan": plan, "notes": notes.trim(), "do": r["do"], "dont": r["dont"], "parent_ask": ask_id, "agents": ["hunter", "reviewer"],
+        "body": a.data["body"], "plan": plan, "notes": notes.trim(), "do": r["do"], "dont": r["dont"], "review": r["review"]["notes"], "parent_ask": ask_id, "agents": ["hunter", "reviewer"],
     }));
     app.db.update_data(ask_id, |d| {
         d["build"] = json!(id);
@@ -195,12 +273,13 @@ async fn build_inner(app: &App, lane: &Lane, job: &Job) -> Result<(), String> {
     let lines = |k: &str| d[k].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(|x| format!("- {x}")).collect::<Vec<_>>().join("\n");
     let notes = d["notes"].as_str().unwrap_or("").trim();
     let context = format!(
-        "Repository: {}\nBranch `{branch}` is checked out (from `{default}`).\n\nThe owner's request:\n<request>\n{}\n</request>\n\nThe approved plan:\n{}\n\nDo:\n{}\n\nDon't:\n{}\n\nThe owner's additions to the plan:\n{}",
+        "Repository: {}\nBranch `{branch}` is checked out (from `{default}`).\n\nThe owner's request:\n<request>\n{}\n</request>\n\nThe approved plan:\n{}\n\nDo:\n{}\n\nDon't:\n{}\n\nReviewer's second opinion on the plan (corrections to take into account):\n{}\n\nThe owner's additions to the plan:\n{}",
         job.repo,
         d["body"].as_str().unwrap_or(&job.title),
         lines("plan"),
         lines("do"),
         lines("dont"),
+        d["review"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("(none)"),
         if notes.is_empty() { "(none)" } else { notes }
     );
     let tb = || Some(Toolbox { sb: sb.clone(), space: sp.clone(), readonly: false });
@@ -274,4 +353,46 @@ async fn ready(app: &App, job: &Job, repo: &crate::db::Repo, sb: &crate::sandbox
         app.notify("MY OFFICE: build ready for you", &title);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redo_keeps_history_and_requeues() {
+        let dir = crate::test_tmp().join(format!("ask-redo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = App::new(dir, 0).unwrap();
+        let id = add(&app, "", "Is it worth adding a dark mode?").unwrap();
+
+        // Still waiting / running: nothing to redo yet.
+        assert!(redo(&app, id, "", "all").is_err());
+
+        let first = json!({"verdict": "possible", "hunter_verdict": "possible", "plan": ["a"], "review": {"agree": false, "verdict": "not possible", "notes": "no"}});
+        app.db.update_data(id, |d| d["report"] = first.clone());
+        app.db.set_state(id, "answered", "answer: possible");
+        assert!(redo(&app, id, "", "everyone").is_err(), "unknown `who` is refused");
+
+        redo(&app, id, "  also check mobile  ", "all").unwrap();
+        let j = app.db.job(id).unwrap();
+        assert_eq!(j.state, "ready");
+        assert!(j.data["report"].is_null());
+        assert_eq!(j.data["history"].as_array().unwrap().len(), 1);
+        assert_eq!(j.data["history"][0]["report"], first);
+        assert_eq!(j.data["history"][0]["feedback"], "also check mobile");
+        assert_eq!(j.data["redo"], "all");
+
+        // Reviewer-only needs an answer to check; Hunter's part drops the old review.
+        app.db.set_state(id, "dropped", "failed");
+        assert!(redo(&app, id, "", "reviewer").is_err());
+        let h = hunters_part(first.clone());
+        assert_eq!(h["verdict"], "possible");
+        assert!(h.get("review").is_none() && h.get("hunter_verdict").is_none());
+
+        // Once it's being built, no more redos.
+        app.db.update_data(id, |d| d["build"] = json!(99));
+        assert!(redo(&app, id, "", "all").is_err());
+    }
 }

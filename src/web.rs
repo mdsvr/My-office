@@ -33,8 +33,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/ask", post(ask_office))
         .route("/api/ask/proceed", post(ask_proceed))
         .route("/api/ask/decline", post(ask_decline))
+        .route("/api/ask/redo", post(ask_redo))
         .route("/api/repo", post(save_repo))
         .route("/api/repo/delete", post(delete_repo))
+        .route("/api/github/repos", get(github_repos))
         .route("/api/job/action", post(job_action))
         .route("/api/pr/merge", post(merge))
         .route("/api/agent/model", post(set_model))
@@ -89,7 +91,7 @@ fn same(a: &str, b: &str) -> bool {
     !a.is_empty() && a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// The last 5 logins stay valid (PC browser, phone, ...); a 6th logs out the oldest.
+/// The last 20 logins stay valid (PC browser, phone, ...); past this, the least recently used goes.
 fn logged_in(app: &App, h: &HeaderMap) -> bool {
     h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).any(|c| c.trim().strip_prefix("myoffice=").is_some_and(|v| app.db.session_ok(v)))
 }
@@ -204,6 +206,9 @@ async fn job(State(app): S, Query(q): Query<HashMap<String, String>>) -> Json<Va
         Some(j) => {
             let mut v = summary(&j);
             v["data"] = j.data;
+            if j.kind == "ask" {
+                v["trail"] = json!(app.db.job_events(id));
+            }
             Json(v)
         }
         None => err("no such job"),
@@ -255,6 +260,15 @@ async fn save_repo(State(app): S, Json(b): Json<Value>) -> Json<Value> {
     app.log("scout", None, &format!("added {full}"));
     app.scan.notify_one();
     ok()
+}
+
+/// Your GitHub repositories (own, collaborator and organization), most recently pushed first,
+/// for the Add repository picker. Uses the `gh` login the office already works with.
+async fn github_repos(State(app): S) -> Json<Value> {
+    match crate::sh::ok("gh", &["api", "user/repos?per_page=100&sort=pushed", "--paginate", "-q", ".[].full_name"], &app.data, 60).await {
+        Ok(out) => Json(json!({"ok": true, "repos": out.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>()})),
+        Err(e) => err(format!("couldn't list your GitHub repos (is `gh auth login` done?): {}", crate::sh::head(&e, 200))),
+    }
 }
 
 async fn delete_repo(State(app): S, Json(b): Json<Value>) -> Json<Value> {
@@ -424,13 +438,16 @@ async fn delete_machine(State(app): S, Json(b): Json<Value>) -> Json<Value> {
     }
     app.db.delete_machine(id);
     app.remote.lock().await.remove(id);
+    app.machine_status.lock().unwrap().remove(id);
     app.changed();
     ok()
 }
 
+static RE_HOST: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"^ssh://[\w.-]+@[\w.-]+(:\d+)?$").unwrap());
+
 /// `ssh://user@host` or `ssh://user@host:port`, nothing else (it ends up in a docker command).
 fn valid_host(h: &str) -> bool {
-    Regex::new(r"^ssh://[\w.-]+@[\w.-]+(:\d+)?$").unwrap().is_match(h)
+    RE_HOST.is_match(h)
 }
 
 #[cfg(test)]
@@ -449,8 +466,7 @@ mod tests {
 
 /// Constant-time comparison with the stored API token.
 fn token_ok(app: &App, given: &str) -> bool {
-    let Some(t) = app.db.get("api_token").filter(|t| !t.is_empty()) else { return false };
-    t.len() == given.len() && t.bytes().zip(given.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+    app.db.get("api_token").is_some_and(|t| same(&t, given))
 }
 
 fn bearer(h: &HeaderMap) -> String {
@@ -621,6 +637,14 @@ async fn ask_proceed(State(app): S, Json(b): Json<Value>) -> Json<Value> {
 
 async fn ask_decline(State(app): S, Json(b): Json<Value>) -> Json<Value> {
     match crate::ask::decline(&app, b["id"].as_i64().unwrap_or(0)) {
+        Ok(()) => ok(),
+        Err(e) => err(e),
+    }
+}
+
+/// "Redo": investigate again with your feedback; `who` = "all" (Hunter + Reviewer) or "reviewer".
+async fn ask_redo(State(app): S, Json(b): Json<Value>) -> Json<Value> {
+    match crate::ask::redo(&app, b["id"].as_i64().unwrap_or(0), b["feedback"].as_str().unwrap_or(""), b["who"].as_str().unwrap_or("all")) {
         Ok(()) => ok(),
         Err(e) => err(e),
     }

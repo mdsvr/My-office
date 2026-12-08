@@ -62,6 +62,11 @@ pub async fn ask(app: &App, a: &Ask<'_>, model: &str) -> Result<Reply, String> {
     let bin = claude_bin();
     let empty = app.data.join("empty");
     let _ = std::fs::create_dir_all(&empty);
+    // `empty` may sit inside another git checkout (e.g. MyOffice's own). Claude Code would put that
+    // repo's git status into the agent's context; an empty repo here is found first instead.
+    if !empty.join(".git").exists() {
+        let _ = sh::run("git", &["init", "-q"], &empty, 30).await;
+    }
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.args(&args)
         .current_dir(&empty)

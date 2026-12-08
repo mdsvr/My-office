@@ -89,7 +89,13 @@ pub fn key(p: &Provider) -> Option<String> {
     if p.key_env.is_empty() && p.id != "custom" {
         return None;
     }
-    std::env::var(p.key_env).ok().filter(|k| !k.is_empty()).or_else(|| keyring::Entry::new(KEYRING, p.id).ok()?.get_password().ok())
+    let env_val = std::env::var(p.key_env).ok().filter(|k| !k.is_empty());
+    let fallback = if p.id == "gemini" {
+        std::env::var("GOOGLE_API_KEY").ok().filter(|k| !k.is_empty())
+    } else {
+        None
+    };
+    env_val.or(fallback).or_else(|| keyring::Entry::new(KEYRING, p.id).ok()?.get_password().ok())
 }
 
 pub fn set_key(p: &Provider, k: &str) -> Result<(), String> {
@@ -196,10 +202,17 @@ async fn chat(app: &App, a: &Ask<'_>, p: &Provider, model: &str) -> Result<Reply
             }
             tin += v["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
             tout += v["usage"]["completion_tokens"].as_i64().unwrap_or(0);
-            let msg = v["choices"][0]["message"].clone();
+            let choice = v["choices"].as_array().and_then(|c| c.first()).ok_or_else(|| {
+                format!("{}: API returned no choices in response", p.name)
+            })?;
+            let msg = choice["message"].clone();
             let text = msg["content"].as_str().unwrap_or("").trim().to_string();
             let calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
-            messages.push(json!({"role": "assistant", "content": msg["content"], "tool_calls": if calls.is_empty() { Value::Null } else { json!(calls) }}));
+            let mut assistant_msg = json!({"role": "assistant", "content": msg["content"]});
+            if !calls.is_empty() {
+                assistant_msg["tool_calls"] = json!(calls);
+            }
+            messages.push(assistant_msg);
             if calls.is_empty() {
                 return Ok(text);
             }
@@ -220,7 +233,16 @@ async fn chat(app: &App, a: &Ask<'_>, p: &Provider, model: &str) -> Result<Reply
     .await;
     let usd = price(app, p, model).map(|(i, o)| (tin as f64 * i + tout as f64 * o) / 1e6).unwrap_or(0.0);
     app.db.add_tokens(a.agent, tin + tout, usd);
-    SESSIONS.lock().unwrap().get_or_insert_with(HashMap::new).insert(session.clone(), messages);
+    {
+        let mut lock = SESSIONS.lock().unwrap();
+        let map = lock.get_or_insert_with(HashMap::new);
+        if map.len() >= 100 {
+            if let Some(first_key) = map.keys().next().cloned() {
+                map.remove(&first_key);
+            }
+        }
+        map.insert(session.clone(), messages);
+    }
     let text = result?;
     Ok(Reply { json: extract_json(&text), session, text })
 }
@@ -244,12 +266,32 @@ pub fn extract_json(t: &str) -> Value {
     if let Ok(v) = serde_json::from_str::<Value>(t) {
         return v;
     }
-    // A fenced ```json block (the last one wins), so braces in prose or code examples elsewhere
-    // don't get in the way.
-    for block in t.split("```json").skip(1).collect::<Vec<_>>().into_iter().rev() {
-        let inner = block.split("```").next().unwrap_or("");
-        if let Ok(v) = serde_json::from_str::<Value>(inner.trim()) {
-            return v;
+    // Check for ```json (case-insensitive) or bare ``` code blocks from the end
+    let lower = t.to_lowercase();
+    for pattern in ["```json", "```"] {
+        let mut start = 0;
+        let mut blocks = Vec::new();
+        while let Some(pos) = lower[start..].find(pattern) {
+            let fence_start = start + pos + pattern.len();
+            if let Some(fence_end) = lower[fence_start..].find("```") {
+                let block = &t[fence_start..fence_start + fence_end];
+                blocks.push(block.trim());
+                start = fence_start + fence_end + 3;
+            } else {
+                break;
+            }
+        }
+        for block in blocks.into_iter().rev() {
+            if let Ok(v) = serde_json::from_str::<Value>(block) {
+                return v;
+            }
+            if let (Some(a), Some(b)) = (block.find('{'), block.rfind('}')) {
+                if a < b {
+                    if let Ok(v) = serde_json::from_str::<Value>(&block[a..=b]) {
+                        return v;
+                    }
+                }
+            }
         }
     }
     if let (Some(a), Some(b)) = (t.find('{'), t.rfind('}')) {
@@ -269,6 +311,8 @@ mod tests {
     #[test]
     fn json_from_prose() {
         assert_eq!(extract_json("Done.\n```json\n{\"ok\": true}\n```")["ok"], true);
+        assert_eq!(extract_json("Done.\n```JSON\n{\"ok\": true}\n```")["ok"], true);
+        assert_eq!(extract_json("Done.\n```\n{\"ok\": true}\n```")["ok"], true);
         // Braces in a code example before the JSON block must not break it.
         let t = "Use a cache like `cache = {}` in python.\n```python\nd = {\"a\": 1}\n```\n```json\n{\"verdict\": \"possible\", \"answer\": \"use {} as a dict\"}\n```";
         assert_eq!(extract_json(t)["verdict"], "possible");
@@ -280,7 +324,7 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn app(name: &str) -> (Arc<App>, std::path::PathBuf) {
-        let data = std::env::temp_dir().join(format!("myoffice-llm-{name}-{}", std::process::id()));
+        let data = crate::test_tmp().join(format!("myoffice-llm-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(&data).unwrap();
         (Arc::new(App::new(data.clone(), 0).unwrap()), data)

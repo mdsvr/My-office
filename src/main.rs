@@ -84,7 +84,20 @@ impl App {
             "cpus": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
             "sandbox": "starting...",
         });
-        Ok(App { db, data, port, tx, live: Mutex::new(live), machine: Mutex::new(machine), wake: Notify::new(), scan: Notify::new(), sb: OnceCell::new(), remote: Default::default(), machine_status: Default::default(), lanes_up: Default::default() })
+        Ok(App {
+            db,
+            data,
+            port,
+            tx,
+            live: Mutex::new(live),
+            machine: Mutex::new(machine),
+            wake: Notify::new(),
+            scan: Notify::new(),
+            sb: OnceCell::new(),
+            remote: Default::default(),
+            machine_status: Default::default(),
+            lanes_up: Default::default(),
+        })
     }
 
     pub async fn sandbox(&self) -> &sandbox::Sandbox {
@@ -217,10 +230,22 @@ impl App {
     }
 }
 
+/// Scratch space for tests, inside the project's target folder (not the system temp folder on C:).
+#[cfg(test)]
+pub fn test_tmp() -> PathBuf {
+    let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("test-tmp");
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
+
+    setup_windows_handlers(&args);
+
+    let cmd = args.iter().find(|a| !a.starts_with("--")).map(String::as_str);
+    match cmd {
         None => {}
         // Started by Claude for each agent run; stdout is JSON-RPC only.
         Some("mcp") => {
@@ -238,7 +263,12 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", autostart(args.get(1).map(String::as_str) == Some("on"))?);
             return Ok(());
         }
-        Some(x) => anyhow::bail!("unknown command {x:?}. Run without arguments to start the office, or: myoffice autostart on|off"),
+        Some("shortcut") => {
+            let path = setup_desktop_shortcut()?;
+            println!("Desktop shortcut created: {}", path.display());
+            return Ok(());
+        }
+        Some(x) => anyhow::bail!("unknown command {x:?}. Run without arguments to start the office, or: myoffice autostart on|off, myoffice shortcut"),
     }
     let port: u16 = std::env::var("MYOFFICE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(47400);
     let data = std::env::var_os("MYOFFICE_DATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("data"));
@@ -246,6 +276,19 @@ async fn main() -> anyhow::Result<()> {
     // Not canonicalize(): on Windows it adds a \\?\ prefix that git and gh don't handle well.
     let data = if data.is_absolute() { data } else { std::env::current_dir()?.join(data) };
     let app = Arc::new(App::new(data, port)?);
+
+    // If already running, generate a login link, open the browser, and exit cleanly.
+    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            let link = app.login_link();
+            println!("\n  MY OFFICE is already running on port {port}.\n  Opening in your default browser: {link}\n");
+            open_browser(&link);
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    };
+
     app.db.recover();
 
     let a = app.clone();
@@ -256,12 +299,119 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(pipeline::scout_loop(app.clone()));
     tokio::spawn(workers::supervise(app.clone()));
     tokio::spawn(watcher::watch_loop(app.clone()));
+    tokio::spawn(tab_monitor(app.clone()));
 
-    // Only this PC can connect, and the dashboard needs the one-time login link below.
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    println!("\n  MY OFFICE is running.\n  Open this one-time login link: {}\n  (new link any time: myoffice login-link)\n  data: {}\n  stop with Ctrl+C\n", app.login_link(), app.data.display());
+    let link = app.login_link();
+    if std::env::var("MYOFFICE_NO_BROWSER").is_err() {
+        open_browser(&link);
+    }
+
+    println!("\n  MY OFFICE is running.\n  Opened in your default browser: {link}\n  (new link any time: myoffice login-link)\n  data: {}\n  stop with Ctrl+C (or close the browser tab)\n", app.data.display());
+    // Ctrl+C and the console's [X] exit through the handler in setup_windows_handlers.
     axum::serve(listener, web::router(app)).await?;
     Ok(())
+}
+
+fn setup_windows_handlers(args: &[String]) {
+    // 1. Close immediately if the console window's [X] button or Ctrl+C is pressed
+    extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+    unsafe extern "system" fn ctrl_handler(_ctrl_type: u32) -> i32 {
+        std::process::exit(0);
+    }
+    unsafe {
+        let _ = SetConsoleCtrlHandler(Some(ctrl_handler), 1);
+    }
+
+    // 2. Hide the console window when it is our own (shortcut or double-click from Explorer)
+    if args.iter().any(|a| a == "--console") {
+        return;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn ShowWindow(hWnd: *mut std::ffi::c_void, nCmdShow: i32) -> i32;
+    }
+    extern "system" {
+        fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        fn GetConsoleProcessList(process_list: *mut u32, count: u32) -> u32;
+    }
+
+    let mut pids = [0u32; 8];
+    let count = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), 8) };
+    if count <= 2 {
+        const SW_HIDE: i32 = 0;
+        unsafe {
+            let hwnd = GetConsoleWindow();
+            if !hwnd.is_null() {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+}
+
+/// Exits when the last dashboard tab closes. Each open tab holds one `/events` stream,
+/// so the broadcast receiver count is the tab count (background tabs keep theirs open).
+async fn tab_monitor(app: Arc<App>) {
+    // Persistent mode, or NO_BROWSER: no tab is coming, so the 60s "no browser" exit would kill a headless run.
+    if ["MYOFFICE_PERSISTENT", "MYOFFICE_NO_BROWSER"].iter().any(|v| std::env::var(v).is_ok()) {
+        return;
+    }
+
+    let startup_time = std::time::Instant::now();
+    let startup_grace = Duration::from_secs(60);
+    // A closed tab's stream is noticed on the next SSE keep-alive (~15s); the grace covers reloads.
+    let disconnect_grace = Duration::from_secs(4);
+    let mut zero_tabs_since: Option<std::time::Instant> = None;
+    let mut has_had_client = false;
+
+    loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let active_count = app.tx.receiver_count();
+        has_had_client |= active_count > 0;
+
+        if has_had_client {
+            if active_count == 0 {
+                let start = zero_tabs_since.get_or_insert_with(std::time::Instant::now);
+                if start.elapsed() >= disconnect_grace {
+                    println!("\n  All browser tabs closed. Shutting down MY OFFICE...");
+                    std::process::exit(0);
+                }
+            } else {
+                zero_tabs_since = None;
+            }
+        } else if startup_time.elapsed() >= startup_grace {
+            println!("\n  No browser connection detected within {}s. Shutting down MY OFFICE...", startup_grace.as_secs());
+            std::process::exit(0);
+        }
+    }
+}
+
+/// Opens the URL in the system's default web browser.
+pub fn open_browser(url: &str) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("cmd").args(["/c", "start", "", url]).creation_flags(0x0800_0000).spawn();
+}
+
+/// `myoffice shortcut`: a MY OFFICE shortcut on the desktop, starting from the current folder.
+pub fn setup_desktop_shortcut() -> anyhow::Result<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    let (exe, dir) = (std::env::current_exe()?, std::env::current_dir()?);
+    // The exe carries the icon too (build.rs), so it is the fallback.
+    let icon = Some(dir.join(r"assets\icon.ico")).filter(|p| p.exists()).unwrap_or_else(|| exe.clone());
+    let script = format!(
+        "$p = [Environment]::GetFolderPath('Desktop') + '\\MY OFFICE.lnk'; \
+         $s = (New-Object -ComObject WScript.Shell).CreateShortcut($p); \
+         $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.WindowStyle = 7; $s.IconLocation = '{},0'; \
+         $s.Description = 'MY OFFICE - Multi-Agent AI Studio'; $s.Save(); Write-Output $p",
+        exe.display(),
+        dir.display(),
+        icon.display()
+    );
+    let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).creation_flags(0x0800_0000).output()?;
+    anyhow::ensure!(out.status.success(), "creating the shortcut failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
 }
 
 /// `myoffice autostart on|off`: start MY OFFICE (from the current folder) when you log in to Windows.
@@ -273,6 +423,6 @@ fn autostart(on: bool) -> anyhow::Result<String> {
         return Ok(format!("autostart off (removed {})", f.display()));
     }
     let (exe, dir) = (std::env::current_exe()?, std::env::current_dir()?);
-    std::fs::write(&f, format!("@echo off\r\ncd /d \"{}\"\r\nstart \"MY OFFICE\" /min \"{}\"\r\n", dir.display(), exe.display()))?;
+    std::fs::write(&f, format!("@echo off\r\nset MYOFFICE_NO_BROWSER=1\r\ncd /d \"{}\"\r\nstart \"MY OFFICE\" /min \"{}\"\r\n", dir.display(), exe.display()))?;
     Ok(format!("autostart on: MY OFFICE starts from {} when you log in ({})", dir.display(), f.display()))
 }

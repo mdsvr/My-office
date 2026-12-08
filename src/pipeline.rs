@@ -12,14 +12,16 @@ use crate::{prompts, sh, App};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 const FIX_ROUNDS: u32 = 3;
 const REPRO_TRIES: u32 = 2;
 const SKIP_LABELS: &str = r"(?i)\b(enhancement|feature|question|docs?|documentation|discussion|wontfix|duplicate|invalid)\b";
+static RE_SKIP_LABELS: LazyLock<Regex> = LazyLock::new(|| Regex::new(SKIP_LABELS).unwrap());
 /// Output that means the test never ran properly, so it can't count as "red".
 const NOT_A_TEST_FAILURE: &str = r"error\[E\d+\]|could not compile|SyntaxError|ModuleNotFoundError|ImportError|Cannot find module|error TS\d+|No tests found|no tests ran|command not found|ClassNotFoundException";
+static RE_NOT_TEST_FAILURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(NOT_A_TEST_FAILURE).unwrap());
 
 /// "ao-testbed#6", "ao-testbed (report 12)" for a bug you described, "ao-testbed (hunt 13)" for Hunter's.
 pub fn label(j: &Job) -> String {
@@ -75,7 +77,6 @@ pub async fn scout_loop(app: Arc<App>) {
 }
 
 async fn scout(app: &App) -> Result<(), String> {
-    let skip = Regex::new(SKIP_LABELS).unwrap();
     for r in app.db.repos().into_iter().filter(|r| r.enabled) {
         app.set("scout", "WORKING", None, Some(&format!("scanning {}", r.full)));
         if r.ci {
@@ -89,8 +90,8 @@ async fn scout(app: &App) -> Result<(), String> {
             .iter()
             .filter(|i| {
                 app.db.find_job(&r.full, i["number"].as_i64().unwrap_or(0)).is_none()
-                    && i["assignees"].as_array().map_or(true, |a| a.is_empty())
-                    && !i["labels"].as_array().map_or(false, |ls| ls.iter().any(|l| skip.is_match(l["name"].as_str().unwrap_or(""))))
+                    && i["assignees"].as_array().is_none_or(|a| a.is_empty())
+                    && !i["labels"].as_array().is_some_and(|ls| ls.iter().any(|l| RE_SKIP_LABELS.is_match(l["name"].as_str().unwrap_or(""))))
             })
             .collect();
         if fresh.is_empty() {
@@ -529,7 +530,7 @@ fn red_problem(tests: &[String], o: &sh::Out) -> Option<String> {
     if o.code == 0 {
         return Some(format!("The test passes on the current code. It must fail there because of the bug:\n{}", both(o)));
     }
-    if Regex::new(NOT_A_TEST_FAILURE).unwrap().is_match(&o.out) {
+    if RE_NOT_TEST_FAILURE.is_match(&o.out) {
         return Some(format!("The test doesn't compile or load. That doesn't count; it must fail an assertion:\n{}", both(o)));
     }
     if !tests.iter().any(|n| o.out.contains(short(n))) {
@@ -655,7 +656,7 @@ async fn submit(app: &App, lane: &Lane, job: &Job) -> Result<(), String> {
     let out = sh::ok("gh", &["pr", "create", "-R", &job.repo, "--base", &default, "--head", &head, "--title", &s("pr_title"), "--body-file", &body_file.to_string_lossy()], &app.data, 120).await;
     let _ = std::fs::remove_file(&body_file);
     let out = out?;
-    let pr = out.lines().rev().find(|l| l.starts_with("http")).unwrap_or("").to_string();
+    let pr = out.lines().rev().map(str::trim).find(|l| l.starts_with("http")).unwrap_or("").to_string();
     app.db.update_data(id, |d| d["can_merge"] = json!(can_write));
     app.db.set_pr(id, &pr, "OPEN");
     app.db.set_state(id, "done", "PR opened");
@@ -701,7 +702,7 @@ pub(crate) async fn push(app: &App, job: &Job, m: &Path, branch: &str, force: bo
 
 /// Your GitHub login (cached).
 pub(crate) async fn my_login(app: &App) -> Result<String, String> {
-    if let Some(l) = app.db.get("gh_login") {
+    if let Some(l) = app.db.get("gh_login").filter(|s| !s.trim().is_empty()) {
         return Ok(l);
     }
     let l = sh::ok("gh", &["api", "user", "-q", ".login"], &app.data, 60).await?.trim().to_string();

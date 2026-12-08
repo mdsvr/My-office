@@ -126,8 +126,10 @@ Answer only with JSON:
  "do": ["concrete things to do"],
  "dont": ["things to avoid, each with the reason"],
  "plan": ["ordered steps, if it's possible"],
+ "pros": ["what the owner gains by doing this, concretely"],
+ "cons": ["what it costs or makes worse: complexity, maintenance, performance, lock-in"],
  "effort": "small" | "medium" | "large",
- "risks": ["what could go wrong"],
+ "risks": ["what could go wrong while building it"],
  "evidence": ["path/file:line - what it shows"],
  "questions": ["what the owner should clarify, if anything"]}"#;
 
