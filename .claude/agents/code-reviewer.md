@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Expert code review specialist. Proactively reviews code for quality, security, and maintainability. Use immediately after writing or modifying code. MUST BE USED for all code changes.
+description: General code review specialist for quality, security, and maintainability. Use when the user asks for a review of changed code. For Rust or React changes prefer rust-reviewer or react-reviewer.
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---

@@ -2,13 +2,19 @@
 description: Comprehensive Rust code review for ownership, lifetimes, error handling, unsafe usage, and idiomatic patterns. Invokes the rust-reviewer agent.
 ---
 
+> **This project (MyOffice):** CI runs on `windows-latest` and gates on exactly
+> `cargo check`, `cargo clippy -- -D warnings` and `cargo test`. `cargo fmt --check` is **not** part of CI and the
+> code base is not rustfmt-clean, so treat formatting as advisory: do not stop on it and do not reformat files you
+> did not otherwise change. Test scratch files go in `target/test-tmp`.
+
+
 # Rust Code Review
 
 This command invokes the **rust-reviewer** agent for comprehensive Rust-specific code review.
 
 ## What This Command Does
 
-1. **Verify Automated Checks**: Run `cargo check`, `cargo clippy -- -D warnings`, `cargo fmt --check`, and `cargo test` — stop if any fail
+1. **Verify Automated Checks**: Run `cargo check`, `cargo clippy -- -D warnings`, and `cargo test` — stop if any fail (`cargo fmt --check` is advisory here)
 2. **Identify Rust Changes**: Find modified `.rs` files via `git diff HEAD~1` (or `git diff main...HEAD` for PRs)
 3. **Run Security Audit**: Execute `cargo audit` if available
 4. **Security Scan**: Check for unsafe usage, command injection, hardcoded secrets

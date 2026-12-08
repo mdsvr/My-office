@@ -43,6 +43,17 @@ vite-patterns
 - `commands/save-session`: filename rules stated inline instead of pointing to ECC's `session-manager.js`.
 - `commands/review-pr`: no longer mentions `/orch-review` (not copied).
 
+### Fitted to this project (plan section 2)
+
+- 14 agent descriptions rewritten from "MUST BE USED" / "use PROACTIVELY" to "Use when ..." (architect,
+  build-error-resolver, code-reviewer, doc-updater, e2e-runner, performance-optimizer, planner, react-build-resolver,
+  react-reviewer, refactor-cleaner, rust-reviewer, security-reviewer, tdd-guide, typescript-reviewer).
+- A "This project (MyOffice)" note added right after the frontmatter of the Rust agents/commands, the React
+  agents/commands, `react-patterns`, `vite-patterns` and `verification-loop`.
+- `cargo fmt --check` removed from the hard gate in rust-reviewer, /rust-review and /rust-build (advisory here).
+
+When syncing from ECC, re-apply these after taking upstream changes.
+
 ## Left out on purpose
 
 - `security-scan` (command and skill): needs the `ecc-agentshield` npm package.

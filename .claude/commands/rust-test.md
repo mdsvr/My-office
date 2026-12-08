@@ -2,6 +2,12 @@
 description: Enforce TDD workflow for Rust. Write tests first, then implement. Verify 80%+ coverage with cargo-llvm-cov.
 ---
 
+> **This project (MyOffice):** CI runs on `windows-latest` and gates on exactly
+> `cargo check`, `cargo clippy -- -D warnings` and `cargo test`. `cargo fmt --check` is **not** part of CI and the
+> code base is not rustfmt-clean, so treat formatting as advisory: do not stop on it and do not reformat files you
+> did not otherwise change. Test scratch files go in `target/test-tmp`.
+
+
 # Rust TDD Command
 
 This command enforces test-driven development methodology for Rust code using `#[test]`, rstest, proptest, and mockall.

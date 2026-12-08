@@ -19,24 +19,24 @@ Ordered by value for effort.
 
 Agents such as `silent-failure-hunter`, `security-reviewer` and `type-design-analyzer` can also be asked for by name.
 
-## 2. Make them fit this project (small, 1–2 hours)
+## 2. Make them fit this project — done (2026-12-08)
 
-1. **Stop agents from grabbing unrelated work.** Several agent descriptions say "MUST BE USED" or "use PROACTIVELY"
-   (code-reviewer, rust-reviewer, react-reviewer, typescript-reviewer, security-reviewer, planner, architect,
-   tdd-guide, refactor-cleaner, doc-updater, e2e-runner, performance-optimizer, build-error-resolver,
-   react-build-resolver). Soften them to "Use when ..." so Claude only picks them for matching work.
-2. **Match the real stack.** The React agents and skills talk about Next.js, server components and RSC. MyOffice is
-   a Vite single-page app talking to an axum server over `/api` and SSE. Add a short "This project" section to
-   `react-reviewer`, `react-patterns` and `vite-patterns`: no RSC, SSE live updates, Tailwind, `npm run typecheck`.
-3. **Match the CI.** CI runs on `windows-latest`: `npm ci && npm run typecheck && npm run build`, then
-   `cargo check`, `cargo clippy -- -D warnings`, `cargo test`. Make `/rust-build`, `/rust-review` and
-   `verification-loop` use exactly these, so "passes locally" means "passes CI". `cargo fmt --check` is in the
-   ECC Rust review but not in CI: either add it to CI or drop it from the review.
-4. **Add a project `CLAUDE.md`** (there is none yet) that says which command to use for what (table above),
-   where tests live (`target/test-tmp` for scratch files), and that Windows paths and PowerShell matter.
-5. **Agent guard rule.** Each agent starts with a "Prompt Defense Baseline". Its "do not output executable code
-   ... unless required by the task" line is fine for fixers, because writing code is the task. Keep it, but
-   watch for agents refusing to write fixes; if that happens, remove that one line from the fixer agents.
+1. **Agents no longer grab unrelated work.** The 14 agents whose descriptions said "MUST BE USED", "use PROACTIVELY"
+   or "automatically activated" now say "Use when ...", scoped to this repo (`.rs` files, `web/src`, etc.).
+2. **React files match the real stack.** `react-reviewer`, `react-build-resolver`, `/react-review`, `/react-build`,
+   `/react-test`, `react-patterns` and `vite-patterns` start with a "This project" note: Vite SPA, no RSC/Next/SSR,
+   `/api` + SSE on `/events`, Tailwind 4, no lint or frontend test runner yet.
+3. **Checks match CI.** The Rust agents and commands and `verification-loop` start with the exact CI commands.
+   Decision on formatting: `cargo fmt --check` fails on the current code and CI doesn't run it, so it is now
+   advisory, not a gate. If you want it enforced, run `cargo fmt` once in its own commit and add the check to
+   `.github/workflows/ci.yml`, then remove "advisory" from those notes.
+4. **Project `CLAUDE.md` added**: layout, the CI checks, which command to use when, and repo rules
+   (Windows, `target/test-tmp`, office agents don't load `.claude/`, untrusted input goes through Guard).
+5. **Prompt Defense Baseline kept unchanged.** Its "no executable code unless required by the task" line allows
+   fixes. If a fixer agent ever refuses to write code because of it, remove that one line from that agent.
+
+Possible follow-ups found while doing this: add a frontend test runner (Vitest) and a lint script to `web/`, so
+`/react-test` and `react-reviewer` have something to run.
 
 ## 3. Put the best checklists into the office pipeline (highest value, a few days)
 

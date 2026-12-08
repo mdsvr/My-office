@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Security vulnerability detection and remediation specialist. Use PROACTIVELY after writing code that handles user input, authentication, API endpoints, or sensitive data. Flags secrets, SSRF, injection, unsafe crypto, and OWASP Top 10 vulnerabilities.
+description: Security vulnerability detection and remediation specialist. Use when the user asks for a security review, or after changes to auth, tokens, the sandbox, shell commands, or the /api and /v1 endpoints.
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---

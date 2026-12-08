@@ -6,6 +6,13 @@ metadata:
   origin: ECC
 ---
 
+> **This project (MyOffice):** the full verification is what CI runs on `windows-latest`:
+> 1. `cd web && npm ci && npm run typecheck && npm run build`
+> 2. `cargo check`, then `cargo clippy -- -D warnings`, then `cargo test`
+>
+> Use these instead of the generic phases below. `cargo fmt --check` is not a CI gate. There is no frontend lint or test runner.
+
+
 # Verification Loop Skill
 
 A comprehensive verification system for Claude Code sessions.

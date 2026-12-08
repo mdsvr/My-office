@@ -5,6 +5,14 @@ metadata:
   origin: ECC
 ---
 
+> **This project (MyOffice):** the dashboard in `web/` is a Vite 8 + React 18 + TypeScript single-page app with
+> Tailwind 4. There are no server components, no RSC, no Next.js and no SSR: ignore those sections. It talks to the
+> Rust (axum) server on 127.0.0.1:47400 with `fetch('/api/...')` and live updates over Server-Sent Events
+> (`new EventSource('/events')`); `web/vite.config.ts` proxies `/api`, `/events`, `/login` and `/v1` in dev.
+> Checks (same as CI): `cd web && npm ci && npm run typecheck && npm run build`. There is no lint script and no
+> frontend test runner yet; say so instead of inventing one.
+
+
 # React Patterns
 
 Idiomatic React 18/19 patterns for building robust, accessible, performant component trees.

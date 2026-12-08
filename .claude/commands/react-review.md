@@ -2,6 +2,14 @@
 description: Comprehensive React/JSX code review for hook correctness, render performance, server/client component boundaries, accessibility, and React-specific security. Invokes the react-reviewer agent (and typescript-reviewer alongside on TSX/JSX changes).
 ---
 
+> **This project (MyOffice):** the dashboard in `web/` is a Vite 8 + React 18 + TypeScript single-page app with
+> Tailwind 4. There are no server components, no RSC, no Next.js and no SSR: ignore those sections. It talks to the
+> Rust (axum) server on 127.0.0.1:47400 with `fetch('/api/...')` and live updates over Server-Sent Events
+> (`new EventSource('/events')`); `web/vite.config.ts` proxies `/api`, `/events`, `/login` and `/v1` in dev.
+> Checks (same as CI): `cd web && npm ci && npm run typecheck && npm run build`. There is no lint script and no
+> frontend test runner yet; say so instead of inventing one.
+
+
 # React Code Review
 
 This command invokes the **react-reviewer** agent for React-specific code review. For pull requests touching `.tsx`/`.jsx` files, both `react-reviewer` and `typescript-reviewer` should run — each owns a distinct lane.

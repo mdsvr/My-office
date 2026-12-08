@@ -1,6 +1,6 @@
 ---
 name: tdd-guide
-description: Test-Driven Development specialist enforcing write-tests-first methodology. Use PROACTIVELY when writing new features, fixing bugs, or refactoring code. Ensures 80%+ test coverage.
+description: Test-driven development guide that writes the failing test first, then the fix. Use when the user asks for TDD or for tests with a new feature or bug fix.
 tools: Read, Write, Edit, Bash, Grep
 model: sonnet
 ---

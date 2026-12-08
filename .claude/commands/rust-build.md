@@ -2,13 +2,19 @@
 description: Fix Rust build errors, borrow checker issues, and dependency problems incrementally. Invokes the rust-build-resolver agent for minimal, surgical fixes.
 ---
 
+> **This project (MyOffice):** CI runs on `windows-latest` and gates on exactly
+> `cargo check`, `cargo clippy -- -D warnings` and `cargo test`. `cargo fmt --check` is **not** part of CI and the
+> code base is not rustfmt-clean, so treat formatting as advisory: do not stop on it and do not reformat files you
+> did not otherwise change. Test scratch files go in `target/test-tmp`.
+
+
 # Rust Build and Fix
 
 This command invokes the **rust-build-resolver** agent to incrementally fix Rust build errors with minimal changes.
 
 ## What This Command Does
 
-1. **Run Diagnostics**: Execute `cargo check`, `cargo clippy`, `cargo fmt --check`
+1. **Run Diagnostics**: Execute `cargo check`, `cargo clippy -- -D warnings` (`cargo fmt --check` is advisory here)
 2. **Parse Errors**: Identify error codes and affected files
 3. **Fix Incrementally**: One error at a time
 4. **Verify Each Fix**: Re-run `cargo check` after each change

@@ -1,6 +1,6 @@
 ---
 name: performance-optimizer
-description: Performance analysis and optimization specialist. Use PROACTIVELY for identifying bottlenecks, optimizing slow code, reducing bundle sizes, and improving runtime performance. Profiling, memory leaks, render optimization, and algorithmic improvements.
+description: Performance analysis and optimization specialist. Use when the user reports something slow or asks to profile, reduce bundle size, or fix memory or render problems.
 tools: Read, Write, Edit, Bash, Grep, Glob
 model: sonnet
 ---

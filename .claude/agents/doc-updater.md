@@ -1,6 +1,6 @@
 ---
 name: doc-updater
-description: Documentation and codemap specialist. Use PROACTIVELY for updating codemaps and documentation. Generates docs/CODEMAPS/*, updates READMEs and guides. Backs the /update-docs command.
+description: Documentation specialist. Use when the user asks to update README, PLAN.md or other docs to match the code. Backs the /update-docs command.
 tools: Read, Write, Edit, Bash, Grep, Glob
 model: haiku
 ---
